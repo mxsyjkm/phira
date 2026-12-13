@@ -1,55 +1,37 @@
 name: Build (Fork)
 
-# 手动点按钮 或 push 到这些分支时编译
 on:
-  workflow_dispatch:
   push:
-    branches: [main, dev]
-
-permissions:
-  contents: read
-
-concurrency:
-  group: fork-build-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
-  build:
-    name: windows-x86_64
+  windows-x86_64:
     runs-on: windows-latest
-    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
-      - name: Toolchain
-        run: |
-          rustup toolchain install
-          rustup target add x86_64-pc-windows-msvc
-
-      - uses: Swatinem/rust-cache@v2
+      # ★★★ 关键：锁定 1.77.2，避免新 Rust 引入的 ProcessPrng 依赖 ★★★
+      - name: Install Rust 1.77.2
+        uses: dtolnay/rust-toolchain@master
         with:
-          key: fork-build-x86_64-pc-windows-msvc
+          toolchain: 1.77.2
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
 
       - name: Build
-        run: cargo build --release --locked -p phira-main --target x86_64-pc-windows-msvc
+        run: cargo build --release --target x86_64-pc-windows-msvc
 
-      - name: Checksum
-        id: meta
-        shell: bash
+      - name: Prepare artifact
+        shell: pwsh
         run: |
-          set -euo pipefail
-          bin="target/x86_64-pc-windows-msvc/release/phira-main.exe"
-          echo "sha7=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-          echo "sha256=$(sha256sum "$bin" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\phira.exe out\phira-main.exe
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: phira-win-${{ steps.meta.outputs.sha7 }}
-          path: target/x86_64-pc-windows-msvc/release/phira-main.exe
-          if-no-files-found: error
-          retention-days: 30
+          name: phira-win-${{ github.sha }}
+          path: out/phira-main.exe
