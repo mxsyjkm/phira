@@ -298,6 +298,7 @@ async fn the_main() -> Result<()> {
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
             main.update()?;
             main.render(&mut painter)?;
+            draw_keyboard_overlay(); // ★ 新增：在游戏画面之上叠加按键显示
             if let Ok(paused) = rx.try_recv() {
                 if paused {
                     main.pause()?;
@@ -354,6 +355,50 @@ async fn the_main() -> Result<()> {
         next_frame().await;
     }
     Ok(())
+}
+
+/// ★ 新增：屏幕底部叠加一个简易键盘按键显示（ADOFAI 风格）。
+/// 想改键位/样式，只改这个函数即可。
+fn draw_keyboard_overlay() {
+    // 先切回屏幕默认相机，避免受游戏画面残留的相机变换影响。
+    set_default_camera();
+
+    // 显示的是"物理按键"，跟游戏内键位绑定无关：按下哪个就亮哪个。
+    // 想加减键位，改这个数组即可。
+    const KEYS: &[(KeyCode, &str)] = &[
+        (KeyCode::A, "A"),
+        (KeyCode::S, "S"),
+        (KeyCode::D, "D"),
+        (KeyCode::F, "F"),
+        (KeyCode::Space, "SPC"),
+        (KeyCode::J, "J"),
+        (KeyCode::K, "K"),
+        (KeyCode::L, "L"),
+        (KeyCode::Semicolon, ";"),
+    ];
+
+    let (w, h, gap, margin) = (54.0, 54.0, 8.0, 24.0);
+    let total = KEYS.len() as f32 * w + (KEYS.len() as f32 - 1.0) * gap;
+    let x0 = (screen_width() - total) / 2.0;
+    let y0 = screen_height() - h - margin;
+
+    for (i, &(code, label)) in KEYS.iter().enumerate() {
+        let x = x0 + i as f32 * (w + gap);
+        let down = is_key_down(code);
+
+        let bg = if down {
+            Color::new(0.95, 0.95, 1.0, 0.85) // 按下：亮
+        } else {
+            Color::new(0.0, 0.0, 0.0, 0.45) // 松开：暗
+        };
+        draw_rectangle(x, y0, w, h, bg);
+        draw_rectangle_lines(x, y0, w, h, 2.0, Color::new(1.0, 1.0, 1.0, 0.5));
+
+        let size = 26.0f32;
+        let tw = measure_text(label, None, size as u16, 1.0).width;
+        let tc = if down { BLACK } else { WHITE };
+        draw_text(label, x + (w - tw) / 2.0, y0 + h / 2.0 + size * 0.35, size, tc);
+    }
 }
 
 fn build_global_window_conf() -> Conf {
