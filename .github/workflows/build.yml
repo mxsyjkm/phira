@@ -11,7 +11,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ★★★ 关键：锁定 1.77.2，避免新 Rust 引入的 ProcessPrng 依赖 ★★★
       - name: Install Rust 1.77.2
         uses: dtolnay/rust-toolchain@master
         with:
@@ -24,11 +23,16 @@ jobs:
       - name: Build
         run: cargo build --release --target x86_64-pc-windows-msvc
 
+      - name: List built exe (debug)
+        shell: pwsh
+        run: Get-ChildItem "target\x86_64-pc-windows-msvc\release" -Filter *.exe | Select-Object Name, Length
+
       - name: Prepare artifact
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item target\x86_64-pc-windows-msvc\release\phira.exe out\phira-main.exe
+          Copy-Item "target\x86_64-pc-windows-msvc\release\phira-main.exe" "out\phira-main.exe"
+          Get-ChildItem out | Select-Object Name, Length
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
