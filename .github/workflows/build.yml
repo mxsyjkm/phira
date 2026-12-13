@@ -11,10 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust 1.77.2
+      # 注意：这里必须和 rust-toolchain.toml 一致，否则 rustup 会再下一遍
+      - name: Setup Rust (nightly-2026-01-01)
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.77.2
+          toolchain: nightly-2026-01-01
           targets: x86_64-pc-windows-msvc
 
       - name: Cache
@@ -23,14 +24,48 @@ jobs:
       - name: Build
         run: cargo build --release --target x86_64-pc-windows-msvc
 
-      - name: List built exe (debug)
+      # 准备 MSVC 环境，用来编补丁 DLL 和 dumpbin 查导入表
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # 关键诊断：确认 exe 到底从 bcryptprimitives 导入了哪些函数
+      - name: Show bcryptprimitives imports
         shell: pwsh
-        run: Get-ChildItem "target\x86_64-pc-windows-msvc\release" -Filter *.exe | Select-Object Name, Length
+        run: |
+          dumpbin /imports "target\x86_64-pc-windows-msvc\release\phira-main.exe" |
+            Select-String -Pattern "bcryptprimitives" -Context 0,8
+
+      - name: Build ProcessPrng shim
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+
+          @'
+          #include <windows.h>
+          typedef BOOLEAN (WINAPI *RtlGenRandom_t)(PVOID, ULONG);
+          BOOLEAN WINAPI ProcessPrng(PBYTE pbData, SIZE_T cbData)
+          {
+              HMODULE h = LoadLibraryA("advapi32.dll");
+              if (!h) return FALSE;
+              RtlGenRandom_t fn = (RtlGenRandom_t)GetProcAddress(h, "SystemFunction036");
+              if (!fn) return FALSE;
+              return fn(pbData, (ULONG)cbData);
+          }
+          '@ | Set-Content -Encoding ASCII process_prng.c
+
+          @'
+          LIBRARY bcryptprimitives
+          EXPORTS
+              ProcessPrng
+          '@ | Set-Content -Encoding ASCII bcryptprimitives.def
+
+          cl /nologo /LD /O2 process_prng.c advapi32.lib /link /DEF:bcryptprimitives.def /OUT:out\bcryptprimitives.dll
 
       - name: Prepare artifact
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item "target\x86_64-pc-windows-msvc\release\phira-main.exe" "out\phira-main.exe"
           Get-ChildItem out | Select-Object Name, Length
 
@@ -38,4 +73,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: phira-win-${{ github.sha }}
-          path: out/phira-main.exe
+          path: out/
